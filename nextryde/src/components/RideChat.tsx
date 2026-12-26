@@ -1,10 +1,11 @@
 "use client";
 
 
+import { getSocket } from "@/lib/socket";
 import axios from "axios";
 import { Send, Sparkle, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type message = {
     _id: string;
@@ -26,7 +27,9 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
     const [showAI, setShowAI] = useState(true);
     const [aiLoading, setAiLoading] = useState(false);
     const [lastMessage, setLastMessage] = useState('');
-    
+
+    const listRef = useRef<HTMLDivElement>(null);
+
 
     //format name for showing in chatbar header
     const formattedName = otherName
@@ -38,6 +41,13 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
         .reverse()
         .find((msg) => msg.sender !== currentRole)?.text || "";
 
+    // Add a message only once
+    const addMessage = (msg: message) => {
+        setMessages((prev) =>
+            prev.some((m) => m._id === msg._id) ? prev : [...prev, msg],
+        );
+    };
+
     // Fetch all chat messages
     const getAllMsgs = async () => {
         try {
@@ -45,7 +55,7 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
                 params: { bookingId }
             });
             setMessages(data.messages || []);
-            setLastMessage(data.messages[data.messages.length - 1]?.text || '');
+            // setLastMessage(data.messages[data.messages.length - 1]?.text || '');
 
         } catch (error) {
             console.error("Get Messages Error:", error);
@@ -62,8 +72,12 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
                 text: messageText,
                 bookingId
             });
+            // Send the saved message, so both sides have the same _id and timestamp
+            const savedMsg: message = { ...data.msg, bookingId };
 
-            setMessages((prev) => [...prev, data.msg]);
+            addMessage(savedMsg);
+            getSocket().emit("chat-message", savedMsg);
+            // setMessages((prev) => [...prev, data.msg]);
 
             setText("");
             setSuggestions([]);
@@ -76,7 +90,7 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
 
     // Generate AI suggestions
     const getAISuggestions = async () => {
-        // if (!latestIncomingMessage || aiLoading) return;
+        if (!latestIncomingMessage || aiLoading) return;
 
         setShowAI(true);
         setAiLoading(true);
@@ -87,7 +101,7 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
                 "/api/chat/ai-suggestions",
                 {
                     role: currentRole.toUpperCase(),
-                    lastMessage
+                    lastMessage: latestIncomingMessage,
                 }
             );
 
@@ -110,6 +124,40 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
         }
     }, [bookingId]);
 
+    // Listen for incoming messages via socket
+    useEffect(() => {
+        if (!bookingId) return;
+        const socket = getSocket();
+
+        const joinRide = () => socket.emit("join-ride", { bookingId });
+
+        const onMessage = (msg: message) => {
+            if (String(msg.bookingId) === String(bookingId)) addMessage(msg);
+        };
+
+        // After a reconnect, rejoin and load anything that was missed
+        const onConnect = () => {
+            joinRide();
+            getAllMsgs();
+        };
+
+        socket.on("chat-message", onMessage);
+        socket.on("connect", onConnect);
+        if (socket.connected) joinRide();
+
+        return () => {
+            // pass the handler, so other listeners are not removed
+            socket.off("chat-message", onMessage);
+            socket.off("connect", onConnect);
+        };
+    }, [bookingId]);
+
+    // Scroll to the newest message
+    useEffect(() => {
+        const list = listRef.current;
+        list?.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
+    }, [messages]);
+
     // Format message timestamp
     const formatTime = (timestamp: string) => {
         const date = new Date(timestamp);
@@ -120,7 +168,6 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
         const formattedMinutes = minutes < 10 ? `0${minutes}` : minutes;
         return `${formattedHours}:${formattedMinutes} ${ampm}`;
     }
-
 
     return (
         <div className="flex flex-col h-full min-h-0 bg-white rounded-2xl overflow-hidden border border-zinc-100">
@@ -142,7 +189,7 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
             </div>
 
             {/* Messages */}
-            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-zinc-50"
+            <div  ref={listRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-zinc-50"
                 style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
             >
                 <style>{`div::webkit-scrollbar { display: none; }`}</style>
@@ -156,7 +203,7 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
                     </div>
                 )}
 
-                {messages.map((msg, index) => {
+                {messages.map((msg) => {
                     const isMine = msg.sender.toString() === currentRole.toString();
 
                     return (
@@ -246,7 +293,7 @@ export default function RideChat({ currentRole, bookingId, userName, driverName 
                         <motion.button
                             whileTap={{ scale: 0.9 }}
                             onClick={getAISuggestions}
-                            // disabled={!latestIncomingMessage || aiLoading}
+                            disabled={!latestIncomingMessage || aiLoading}
                             className={`shrink-0 w-8 h-8 rounded-xl flex items-center justify-center transition-all ${showAI
                                 ? "bg-white text-violet-500 hover:bg-violet-50 border border-zinc-200 hover:border-violet-200"
                                 : "bg-violet-600 text-white"

@@ -62,7 +62,7 @@ io.on("connection", (socket) => {
         }
     });
 
-    socket.on("update-location", async ({ payload }) => {
+    socket.on("update-location", async (payload) => {
         try {
             const userId = socket.data.userId;
 
@@ -109,6 +109,20 @@ io.on("connection", (socket) => {
 
         // socket.to() sends to everyone in the room except the sender
         socket.to(`ride-${bookingId}`).emit("driver-location", location);
+    });
+
+    socket.on("chat-message", (payload) => {
+        const { _id, bookingId, sender, text, timestamp } = payload || {};
+        if (!mongoose.Types.ObjectId.isValid(bookingId)) return;
+        if (!_id || !sender || !text || !timestamp) return;
+
+        socket.to(`ride-${bookingId}`).emit("chat-message", {
+            _id,
+            bookingId,
+            sender,
+            text,
+            timestamp,
+        });
     });
 
     socket.on("disconnect", async () => {

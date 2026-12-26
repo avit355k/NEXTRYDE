@@ -129,27 +129,6 @@ export default function Page() {
         };
     }, [booking?._id]);
 
-    // Listen for Driver Location Updates
-    // useEffect(() => {
-    //     const bookingId = booking?._id;
-    //     if (!bookingId || !navigator.geolocation) return;
-
-    //     const socket = getSocket();
-
-    //     socket.emit("join-ride", booking?._id);
-    //     socket.on("driver-location", ({ latitude, longitude }) => {
-    //         setDriverPos([
-    //             latitude,
-    //             longitude
-    //         ]);
-    //     })
-
-    //     return () => {
-    //         socket.off("join-ride");
-    //         socket.off("driver-location");
-    //     };
-    // }, [booking?._id]);
-
     if (loading) {
         return (
             <div className="h-screen w-full bg-zinc-900 flex items-center justify-center">
