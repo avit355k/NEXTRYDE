@@ -2,7 +2,7 @@
 import { auth } from "@/auth";
 import connectDb from "@/lib/db";
 import Booking from "@/models/booking.model";
-import axios from "axios";
+
 
 import { NextRequest, NextResponse } from "next/server";
 
@@ -39,36 +39,6 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
         booking.paymentDeadline = "";
 
         await booking.save();
-
-        // Notify customer through Socket.IO
-        try {
-            const userId = booking.user.toString();
-            await axios.post(
-                `${process.env.SOCKET_SERVER_URL}/emit`,
-                {
-                    event: "reject-booking",
-                    userId,
-                    data: {
-                        bookingId: booking._id.toString(),
-                        bookingStatus: booking.bookingStatus,
-                        paymentDeadline: booking.paymentDeadline,
-                    },
-                },
-                {
-                    headers: {
-                        "x-socket-secret": process.env.SOCKET_EMIT_SECRET,
-                    },
-                    timeout: 5000,
-                }
-            );
-
-            console.log("Reject booking notification sent to:", userId);
-        } catch (socketError: any) {
-            console.error(
-                "Socket notification failed:",
-                socketError.response?.data || socketError.message
-            );
-        }
 
         return NextResponse.json(
             { success: true, booking },

@@ -45,9 +45,6 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
 
         await booking.save();
 
-        booking.bookingStatus = "cancelled";
-        await booking.save();
-
         return NextResponse.json(
             { success: true, booking },
             { status: 200 }

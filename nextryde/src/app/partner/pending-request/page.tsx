@@ -30,34 +30,24 @@ export default function PendingRequest() {
     };
 
     useEffect(() => {
-        fetchPendingRequest();
-        const interval = setInterval(() => fetchPendingRequest(true), 60000); // poll every 60s
-        return () => clearInterval(interval);
-    }, []);
-
-    useEffect(() => {
         const socket = getSocket();
-        socket.on("new-booking", (data) => {
-            console.log("Booking received:", data);
-            setBookings((prev) => {
-                const alreadyExists = prev.some(
-                    (booking) => String(booking._id) === String(data._id)
-                );
+        const refresh = () => fetchPendingRequest(true);
+        const events = ["new-booking", "cancel-booking", "connect"];
 
-                if (alreadyExists) return prev;
+        events.forEach((e) => socket.on(e, refresh));
+        fetchPendingRequest(); // load once when the page opens
 
-                return [data, ...prev];
-            });
-        });
         return () => {
-            socket.off("new-booking")
-        }
+            events.forEach((e) => socket.off(e, refresh));
+        };
     }, []);
 
     const handleAccept = async (id: string) => {
         try {
             const { data } = await axios.post(`/api/partner/bookings/${id}/accept`);
-            router.push("/partner/bookings")
+
+            getSocket().emit("accept-booking", { to: data.booking.user, bookingId: id });
+            router.push("/partner/bookings");
 
         } catch (error) {
             console.error(error)
@@ -67,7 +57,9 @@ export default function PendingRequest() {
     const handleReject = async (id: string) => {
         try {
             const { data } = await axios.post(`/api/partner/bookings/${id}/reject`);
-            window.location.reload();
+            getSocket().emit("reject-booking", { to: data.booking.user, bookingId: id });
+            setBookings((prev) => prev.filter((b) => String(b._id) !== id));
+            // window.location.reload();
 
         } catch (error) {
             console.error(error)

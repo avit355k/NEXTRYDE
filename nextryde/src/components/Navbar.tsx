@@ -54,6 +54,8 @@ export default function Navbar() {
     useEffect(() => {
         if (userData?.role !== "partner") return;
 
+        const socket = getSocket();
+
         const fetchPendingCount = async () => {
             try {
                 const res = await axios.get("/api/partner/bookings/pending-request-count");
@@ -63,10 +65,15 @@ export default function Navbar() {
             }
         };
 
+        const events = ["new-booking", "cancel-booking", "accept-booking", "reject-booking", "connect"];
+
+        events.forEach((e) => socket.on(e, fetchPendingCount));
         fetchPendingCount();
-        const interval = setInterval(fetchPendingCount, 60000); // poll every 60s
-        return () => clearInterval(interval);
-    }, [userData]);
+
+        return () => {
+            events.forEach((e) => socket.off(e, fetchPendingCount));
+        };
+    }, [userData?.role]);
 
 
     useEffect(() => {

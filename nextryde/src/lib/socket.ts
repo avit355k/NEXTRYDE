@@ -15,24 +15,17 @@ export const getSocket = () => {
     return socket;
 }
 
+let identityHandler: (() => void) | null = null;
+
 export const connectSocket = (userId: string) => {
     const socket = getSocket();
 
-    if (!socket.connected) {
-        socket.connect();
-    }
+    if (identityHandler) socket.off("connect", identityHandler);
+    identityHandler = () => socket.emit("identity", userId);
+    socket.on("connect", identityHandler);
 
-    // Register identity after every successful connection.
-    socket.off("connect");
-    socket.on("connect", () => {
-        console.log("Socket connected:", socket.id);
-        socket.emit("identity", userId);
-    });
-
-    // Handle an already-connected socket.
-    if (socket.connected) {
-        socket.emit("identity", userId);
-    }
+    if (socket.connected) identityHandler();
+    else socket.connect();
 
     return socket;
 };

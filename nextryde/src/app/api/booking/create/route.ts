@@ -3,7 +3,6 @@ import connectDb from "@/lib/db";
 import Booking from "@/models/booking.model";
 import { User } from "@/models/user.model";
 import { Vehicle } from "@/models/vehicle.model";
-import axios from "axios";
 
 import { NextRequest, NextResponse } from "next/server";
 
@@ -86,31 +85,6 @@ export async function POST(req: NextRequest) {
 
             bookingStatus: "requested",
         });
-
-        try {
-            await axios.post(
-                `${process.env.SOCKET_SERVER_URL}/emit`,
-                {
-                    event: "new-booking",
-                    userId: driverId,
-                    data: booking,
-                },
-                {
-                    headers: {
-                        "x-socket-secret": process.env.SOCKET_EMIT_SECRET,
-                    },
-                    timeout: 5000,
-                }
-            );
-
-            console.log("New booking notification sent.");
-        } catch (socketError: any) {
-            // Booking is already saved, so don't fail the booking API
-            console.error(
-                "Socket notification failed:",
-                socketError.response?.data || socketError.message
-            );
-        }
 
         return NextResponse.json({ success: true, booking, existing: false }, { status: 201 });
 

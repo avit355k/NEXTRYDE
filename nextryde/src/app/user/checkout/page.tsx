@@ -98,6 +98,10 @@ export default function checkout() {
             setBookings(data.booking);
             setStatus(data.booking.bookingStatus || "requested");
 
+            if (!data.existing) {
+                getSocket().emit("new-booking", { to: data.booking.driver, bookingId: data.booking._id });
+            }
+
         } catch (error: any) {
             console.error(error.response?.data?.message || error.message);
         }
@@ -162,7 +166,7 @@ export default function checkout() {
 
                             if (verifyData.success) {
                                 setStatus("confirmed");
-                                window.location.href = `/ride/${bookings._id}`;
+                                window.location.href = `/user/ride/${bookings._id}`;
                             }
                         } catch (error: any) {
                             console.error(
@@ -199,7 +203,7 @@ export default function checkout() {
 
             if (data.success) {
                 setStatus("confirmed");
-                window.location.href = `/ride/${bookings._id}`;
+                window.location.href = `/user/ride/${bookings._id}`;
             }
 
         } catch (error: any) {
@@ -236,10 +240,20 @@ export default function checkout() {
         }
     };
 
+    const applyStatus = (next: Status) => {
+        setStatus((prev) => (next === "awaiting_payment" && prev === "payment" ? prev : next));
+    };
+
     useEffect(() => {
-        fetchActiveBooking();
-        const interval = setInterval(() => fetchActiveBooking(), 60000); // poll every 60s
-        return () => clearInterval(interval);
+        const socket = getSocket();
+        const events = ["accept-booking", "reject-booking", "connect"];
+
+        events.forEach((e) => socket.on(e, fetchActiveBooking));
+        fetchActiveBooking(); // load once when the page opens
+
+        return () => {
+            events.forEach((e) => socket.off(e, fetchActiveBooking));
+        };
     }, []);
 
 
@@ -248,7 +262,7 @@ export default function checkout() {
         const socket = getSocket();
         socket.on("accept-booking", (data) => {
             console.log("Booking accepted by driver:", data);
-            
+
             setStatus((prev) => {
                 const alreadyExists = prev === data.bookingStatus;
 
@@ -259,7 +273,7 @@ export default function checkout() {
 
         socket.on("reject-booking", (data) => {
             console.log("Booking rejected by driver:", data);
-            
+
             setStatus((prev) => {
                 const alreadyExists = prev === data.bookingStatus;
 
@@ -276,15 +290,16 @@ export default function checkout() {
     //const handle cancel request
     const cancelBooking = async (id: string) => {
         try {
-            const res = await axios.post(
+            const { data } = await axios.post(
                 `/api/booking/${id}/cancel`
             );
+            if (!data.success) return;
 
-            if (res.data.success) {
-                setStatus("cancelled");
-                setBookings(null);
-                console.log(res.data.message);
-            }
+            getSocket().emit("cancel-booking", { to: data.booking.driver, bookingId: id });
+            setStatus("idle");
+            setBookings(null);
+            console.log(data);
+
             window.location.reload();
         } catch (error: any) {
             console.error(
@@ -682,7 +697,7 @@ export default function checkout() {
                                         <Button
                                             className="bg-zinc-900 hover:bg-black text-white font-black"
                                             onClick={() => {
-                                                window.location.href = `/ride/${bookings?._id}`;
+                                                window.location.href = `/user/ride/${bookings?._id}`;
                                             }}
                                             disabled={!bookings?._id}
                                         >
