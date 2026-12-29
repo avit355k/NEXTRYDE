@@ -1,5 +1,6 @@
 "use client";
 
+import { getSocket } from "@/lib/socket";
 import { IBooking } from "@/models/booking.model";
 import axios from "axios";
 import { Bike, Calendar, Car, CarIcon, ChevronRightIcon, IndianRupee, Loader2, MapPin, Phone, Truck, User } from "lucide-react";
@@ -50,6 +51,7 @@ export default function Page() {
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
+        const socket = getSocket();
         const fetchBookings = async () => {
             setLoading(true);
 
@@ -66,7 +68,14 @@ export default function Page() {
             }
         };
 
+        const events = ["new-booking", "accept-booking", "reject-booking", "cancel-booking", "confirm-booking", "connect"];
+        events.forEach((e) => socket.on(e, fetchBookings));
+        setLoading(true); // spinner on first load only
         fetchBookings();
+
+        return () => {
+            events.forEach((e) => socket.off(e, fetchBookings));
+        };
     }, []);
 
     const filterBookings =

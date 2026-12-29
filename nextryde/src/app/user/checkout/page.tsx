@@ -1,14 +1,15 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import axios from "axios";
+import { AnimatePresence, motion } from "motion/react";
+
 import { Button } from '@/components/ui/button';
 import { getSocket } from '@/lib/socket';
 import { IBooking } from '@/models/booking.model';
-import axios from 'axios';
-import { Banknote, CheckCircle, CheckCircle2, Clock, CreditCard, IndianRupee, Loader2, MapPin, Navigation, Shield, Wallet, XCircle } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useState } from "react";
 
+import { Banknote, CheckCircle, CheckCircle2, Clock, CreditCard, IndianRupee, Loader2, MapPin, Navigation, Shield, Wallet, XCircle } from 'lucide-react';
 
 
 const VEHICLE_META: Record<string, { label: string; icon: string }> = {
@@ -45,9 +46,22 @@ export default function checkout() {
     const vehicle = params.get("vehicle") || "";
 
     const [bookingData, setBookingData] = useState<IBookingData | null>(null);
+    const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+    const [bookings, setBookings] = useState<IBooking | null>(null);
+    const [status, setStatus] = useState<Status>("idle");
 
     const [km, setKm] = useState<number | undefined>(0);
-    const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+
+    const driver = bookingData?.driverId || "";
+    const fare = bookingData?.fare ?? 0;
+
+    const pickupLat = bookingData?.pickupLat;
+    const pickupLon = bookingData?.pickupLon;
+    const dropLat = bookingData?.dropLat;
+    const dropLon = bookingData?.dropLon;
+    const mobile = bookingData?.mobile || "";
+
+    const { icon, label } = VEHICLE_META[vehicle] ?? { label: "Vehicle", icon: "", };
 
     useEffect(() => {
         const storedData = sessionStorage.getItem("nextRydeBooking");
@@ -61,21 +75,54 @@ export default function checkout() {
         }
     }, []);
 
-    const driver = bookingData?.driverId || "";
-    const fare = bookingData?.fare ?? 0;
+    const applyStatus = (next: Status) => {
+        setStatus((prev) => (next === "awaiting_payment" && prev === "payment" ? prev : next));
+    };
 
-    const pickupLat = bookingData?.pickupLat;
-    const pickupLon = bookingData?.pickupLon;
-    const dropLat = bookingData?.dropLat;
-    const dropLon = bookingData?.dropLon;
+    //active booking
+    const fetchActiveBooking = async () => {
+        try {
+            const { data } = await axios.get("/api/booking/active");
 
-    const mobile = bookingData?.mobile || "";
+            if (data.booking) {
+                setBookings(data.booking);
+                setStatus(data.booking.bookingStatus || data.booking);
+                console.log("Active booking:", data.booking);
+            } else {
+                setBookings(null);
+                setStatus("idle");
+                console.log("No active booking");
+            }
+        } catch (error: any) {
+            console.error(
+                error.response?.data?.message || error.message
+            );
+        }
+    };
 
+    //Reload the booking on socket events
+    useEffect(() => {
+        const socket = getSocket();
+        const events = ["accept-booking", "reject-booking", "connect"];
 
-    const { icon, label } = VEHICLE_META[vehicle] ?? { label: "Vehicle", icon: "", };
+        events.forEach((e) => socket.on(e, fetchActiveBooking));
+        fetchActiveBooking(); // load once when the page opens
 
-    const [bookings, setBookings] = useState<IBooking | null>(null);
-    const [status, setStatus] = useState<Status>("idle");
+        return () => {
+            events.forEach((e) => socket.off(e, fetchActiveBooking));
+        };
+    }, []);
+
+    useEffect(() => {
+        if (status !== "awaiting_payment") return;
+
+        const t = setTimeout(() => {
+            setStatus("payment");
+        }, 2000);
+
+        return () => { clearTimeout(t) };
+    }, [status]);
+
 
     //request booking
     const requestBooking = async () => {
@@ -91,7 +138,6 @@ export default function checkout() {
                 mobileNumber: bookingData?.mobile,
             };
 
-            // console.log("sending:", payload);
             const { data } = await axios.post("/api/booking/create", payload);
 
             console.log("Booking response:", data);
@@ -107,6 +153,28 @@ export default function checkout() {
         }
     }
 
+    //const handle cancel request
+    const cancelBooking = async (id: string) => {
+        try {
+            const { data } = await axios.post(
+                `/api/booking/${id}/cancel`
+            );
+            if (!data.success) return;
+
+            getSocket().emit("cancel-booking", { to: data.booking.driver, bookingId: id });
+            setStatus("idle");
+            setBookings(null);
+            console.log(data);
+
+            // window.location.reload();
+        } catch (error: any) {
+            console.error(
+                error.response?.data?.message || error.message
+            );
+        }
+    };
+
+    //load razorpay script
     const loadRazorpayScript = (): Promise<boolean> => {
         return new Promise((resolve) => {
             if (typeof window === "undefined") {
@@ -129,6 +197,13 @@ export default function checkout() {
             document.body.appendChild(script);
         });
     };
+
+    //notify driver about confirmed booking
+    const notifyConfirmed = () => {
+        const driver: any = bookings?.driver; // may be an id or a populated object
+        getSocket().emit("confirm-booking", { to: driver?._id || driver, bookingId: bookings?._id });
+    };
+
     //handle confirm payment
     const handleConfirmPayment = async () => {
         if (!bookings || !paymentMethod) return;
@@ -165,8 +240,10 @@ export default function checkout() {
                             );
 
                             if (verifyData.success) {
+                                notifyConfirmed();
                                 setStatus("confirmed");
                                 window.location.href = `/user/ride/${bookings._id}`;
+                                // router.push(`/user/ride/${bookings._id}`);
                             }
                         } catch (error: any) {
                             console.error(
@@ -202,7 +279,9 @@ export default function checkout() {
             );
 
             if (data.success) {
+                notifyConfirmed();
                 setStatus("confirmed");
+                // router.push(`/user/ride/${bookings._id}`);
                 window.location.href = `/user/ride/${bookings._id}`;
             }
 
@@ -219,104 +298,36 @@ export default function checkout() {
         }
     };
 
-    //active booking
-    const fetchActiveBooking = async () => {
-        try {
-            const { data } = await axios.get("/api/booking/active");
-
-            if (data.booking) {
-                setBookings(data.booking);
-                setStatus(data.booking.bookingStatus || data.booking);
-                console.log("Active booking:", data.booking);
-            } else {
-                setBookings(null);
-                setStatus("idle");
-                console.log("No active booking");
-            }
-        } catch (error: any) {
-            console.error(
-                error.response?.data?.message || error.message
-            );
-        }
-    };
-
-    const applyStatus = (next: Status) => {
-        setStatus((prev) => (next === "awaiting_payment" && prev === "payment" ? prev : next));
-    };
-
-    useEffect(() => {
-        const socket = getSocket();
-        const events = ["accept-booking", "reject-booking", "connect"];
-
-        events.forEach((e) => socket.on(e, fetchActiveBooking));
-        fetchActiveBooking(); // load once when the page opens
-
-        return () => {
-            events.forEach((e) => socket.off(e, fetchActiveBooking));
-        };
-    }, []);
-
-
     //accept-reject booking socket
-    useEffect(() => {
-        const socket = getSocket();
-        socket.on("accept-booking", (data) => {
-            console.log("Booking accepted by driver:", data);
 
-            setStatus((prev) => {
-                const alreadyExists = prev === data.bookingStatus;
+    // useEffect(() => {
+    //     const socket = getSocket();
+    //     socket.on("accept-booking", (data) => {
+    //         console.log("Booking accepted by driver:", data);
 
-                if (alreadyExists) return prev;
-                return data.bookingStatus;
-            });
-        });
+    //         setStatus((prev) => {
+    //             const alreadyExists = prev === data.bookingStatus;
 
-        socket.on("reject-booking", (data) => {
-            console.log("Booking rejected by driver:", data);
+    //             if (alreadyExists) return prev;
+    //             return data.bookingStatus;
+    //         });
+    //     });
 
-            setStatus((prev) => {
-                const alreadyExists = prev === data.bookingStatus;
+    //     socket.on("reject-booking", (data) => {
+    //         console.log("Booking rejected by driver:", data);
 
-                if (alreadyExists) return prev;
-                return data.bookingStatus;
-            });
-        });
-        return () => {
-            socket.off("accept-booking")
-            socket.off("reject-booking")
-        }
-    }, []);
+    //         setStatus((prev) => {
+    //             const alreadyExists = prev === data.bookingStatus;
 
-    //const handle cancel request
-    const cancelBooking = async (id: string) => {
-        try {
-            const { data } = await axios.post(
-                `/api/booking/${id}/cancel`
-            );
-            if (!data.success) return;
-
-            getSocket().emit("cancel-booking", { to: data.booking.driver, bookingId: id });
-            setStatus("idle");
-            setBookings(null);
-            console.log(data);
-
-            window.location.reload();
-        } catch (error: any) {
-            console.error(
-                error.response?.data?.message || error.message
-            );
-        }
-    };
-
-    useEffect(() => {
-        if (status !== "awaiting_payment") return;
-
-        const t = setTimeout(() => {
-            setStatus("payment");
-        }, 2000);
-
-        return () => { clearTimeout(t) };
-    }, [status]);
+    //             if (alreadyExists) return prev;
+    //             return data.bookingStatus;
+    //         });
+    //     });
+    //     return () => {
+    //         socket.off("accept-booking")
+    //         socket.off("reject-booking")
+    //     }
+    // }, []);
 
     return (
         <div className="min-h-screen bg-zinc-100 px-4 py-12">

@@ -3,14 +3,17 @@
 
 import axios from "axios";
 import dynamic from "next/dynamic";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
+import { OTPInput, SlotProps } from "input-otp";
 
 import { useEffect, useState } from "react";
 
 import { BookingStatus, IBooking, PaymentStatus } from "@/models/booking.model";
-import { Zap } from "lucide-react";
+import { CircleDashed, MapPin, Zap } from "lucide-react";
 import PanelContent from "@/components/PanelContent";
 import { getSocket } from "@/lib/socket";
+import { Button } from "@/components/ui/button";
+
 const LiveRideMap = dynamic(
     () => import("@/components/LiveRideMap"),
     {
@@ -70,7 +73,20 @@ export default function Page() {
     const [status, setStatus] = useState<BookingStatus>("confirmed");
     const [chatOpen, setChatOpen] = useState(false);
     const [expanded, setExpanded] = useState(false);
+    // PickUP OTP
+    const [pickupOtpMode, setPickupOtpMode] = useState(false);
+    const [pickupOtp, setPickupOtp] = useState("");
+    const [loadingPickupOtp, setLoadingPickupOtp] = useState(false);
+    const [pickupOtpVerified, setPickupOtpVerified] = useState(false);
+    const [pickupOtpError, setPickupOtpError] = useState("");
+    // DROP OTP
+    const [dropOtpMode, setDropOtpMode] = useState(false);
+    const [dropOtp, setDropOtp] = useState("");
+    const [loadingDropOtp, setLoadingDropOtp] = useState(false);
+    const [dropOtpVerified, setDropOtpVerified] = useState(false);
+    const [dropOtpError, setDropOtpError] = useState("");
 
+    // Fetch Active Booking
     useEffect(() => {
         const fetchActiveBooking = async () => {
             setLoading(true);
@@ -142,6 +158,92 @@ export default function Page() {
         )
     }
 
+    // Send pickup OTP
+    const sendPickupOtp = async () => {
+        if (!booking?._id) return;
+
+        setLoadingPickupOtp(true);
+        setPickupOtpError("");
+
+        try {
+            await axios.post(
+                "/api/partner/bookings/otp/pickup/send",
+                { bookingId: booking._id }
+            );
+
+            setPickupOtp("");
+            setPickupOtpMode(true);
+        } catch (error: any) {
+            setPickupOtpError(
+                error.response?.data?.message ||
+                "Failed to send pickup OTP. Please try again."
+            );
+        } finally {
+            setLoadingPickupOtp(false);
+        }
+    };
+
+
+    // Verify pickup OTP
+    const handleVerifyPickupOtp = async () => {
+        if (!booking?._id) return;
+
+        setPickupOtpError("");
+
+        if (pickupOtp.length !== 4) {
+            setPickupOtpError("Please enter the 4-digit OTP");
+            return;
+        }
+
+        setLoadingPickupOtp(true);
+
+        try {
+            await axios.post(
+                "/api/partner/bookings/otp/pickup/verify",
+                {
+                    bookingId: booking._id,
+                    otp: pickupOtp,
+                }
+            );
+
+            // Update booking and ride status
+            setBooking(prev =>
+                prev
+                    ? { ...prev, bookingStatus: "started" }
+                    : prev
+            );
+
+            setStatus("started");
+
+            // Close pickup OTP section
+            setPickupOtpVerified(true);
+            setPickupOtpMode(false);
+            setPickupOtp("");
+
+        } catch (error: any) {
+            setPickupOtpError(
+                error.response?.data?.message ||
+                "Invalid OTP. Please try again."
+            );
+        } finally {
+            setLoadingPickupOtp(false);
+        }
+    };
+
+    //send drop otp to user
+    const sendDropOtp = async () => {
+        setLoadingDropOtp(true);
+        try {
+            const { data } = await axios.post(`/api/partner/bookings/otp/drop/send`, { bookingId: booking?._id });
+            console.log('Drop OTP sent:', data);
+            setDropOtpMode(true);
+        } catch (error) {
+            console.error('Error sending pickup OTP:', error);
+        } finally {
+            setLoadingDropOtp(false);
+        }
+    }
+
     const cfg = STATUS_LABEL[booking?.bookingStatus || "confirmed"];
 
     const isActive = ["confirmed", "started"].includes(status);
@@ -151,6 +253,24 @@ export default function Page() {
     const paymentStatus = PAYMENT_BADGE[booking?.paymentStatus || "pending"];
 
     const panelProps = { isActive, displayDistance, displayEta, cfg, status, booking, paymentStatus, canChat, chatOpen, onChatToogle }
+
+
+    const OTPSlot = (props: SlotProps) => (
+        <div
+            className={`w-12 h-14 sm:w-14 sm:h-14 text-center text-lg font-semibold
+        rounded-xl bg-white border outline-none flex items-center justify-center
+        transition-all ${props.isActive
+                    ? "border-black ring-2 ring-black/10"
+                    : "border-zinc-300"
+                }`}
+        >
+            {props.char}
+
+            {props.hasFakeCaret && (
+                <div className="w-px h-5 bg-black animate-pulse" />
+            )}
+        </div>
+    );
 
     return (
         <div className="h-screen w-full bg-zinc-100 flex flex-col lg:flex-row overflow-hidden">
@@ -210,6 +330,8 @@ export default function Page() {
                     <div className="flex-1 overflow-y-auto scrollbar-hidden">
                         <PanelContent {...panelProps} />
                     </div>
+
+
                 </div>
             </motion.div>
 
@@ -272,6 +394,104 @@ export default function Page() {
                     {/* Expanded Content */}
                     <div className="flex-1 overflow-y-auto scrollbar-hidden border-t border-zinc-100">
                         <PanelContent {...panelProps} />
+                    </div>
+
+                    <div className="shrink-0 border-t border-zinc-100 bg-white px-5 py-4">
+                        <AnimatePresence mode="wait">
+                            {/* Step 1: Arrived at pickup */}
+
+                            {status === "confirmed" && !pickupOtpMode && !pickupOtpVerified && (
+                                <motion.button
+                                    key="arrived"
+                                    onClick={() => { sendPickupOtp() }}
+                                    initial={{ opacity: 0, y: 6 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    exit={{ opacity: 0, y: -6 }}
+                                    className="w-full bg-zinc-900 hover:bg-zinc-800 active:scale-97 
+                                    text-white py-4 rounded-2xl font-bold text-sm tracking-wide transition-all
+                                    flex items-center justify-center gap-2"
+                                >
+                                    <MapPin size={15} />
+                                    <p className="text-sm text-white">
+                                        I have arrive at pickup.
+                                    </p>
+
+                                </motion.button>
+                            )}
+
+                            {/* Step 2: Verify pickup OTP */}
+                            {status === "confirmed" && pickupOtpMode && !pickupOtpVerified && (
+                                <motion.div
+                                    key="pickup-otp"
+                                    initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                                    exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                                    transition={{ duration: 0.3 }}
+                                    className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 overflow-hidden"
+                                >
+                                    <h2 className="text-lg font-semibold text-zinc-900 text-center"> Verify Pickup OTP</h2>
+
+                                    <p className="mt-2 text-sm text-zinc-500 text-center">
+                                        ask customer for the 4-digit OTP
+                                    </p>
+
+                                    <div className="mt-4 flex justify-center">
+                                        <OTPInput
+                                            maxLength={4}
+                                            value={pickupOtp}
+                                            onChange={setPickupOtp}
+                                            containerClassName="flex items-center justify-center gap-3 sm:gap-4 w-full"
+                                            render={({ slots }) => (
+                                                <>
+                                                    {slots.map((slot, idx) => (
+                                                        <OTPSlot
+                                                            key={idx}
+                                                            {...slot}
+                                                        />
+                                                    ))}
+                                                </>
+                                            )}
+                                        />
+                                    </div>
+
+                                    {pickupOtpError && (
+                                        <p className="mt-3 text-red-500 text-xs text-center">
+                                            {pickupOtpError}
+                                        </p>
+                                    )}
+                                    <Button
+                                        variant="default"
+                                        className="w-[80%] max-w-xs h-11 font-semibold rounded-full mt-3 mx-auto flex"
+                                        disabled={loadingPickupOtp || pickupOtp.length !== 4}
+                                        onClick={handleVerifyPickupOtp}
+                                    >
+                                        {loadingPickupOtp ? (
+                                            <CircleDashed size={18} className="animate-spin" />
+                                        ) : (
+                                            "Verify Pickup OTP"
+                                        )}
+                                    </Button>
+                                </motion.div>
+                            )}
+
+                            {/* Step 3: Pickup verified */}
+                            {status === "started" && (
+                                <motion.div
+                                    key="ride-started"
+                                    initial={{ opacity: 0, y: 8 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-center"
+                                >
+                                    <p className="font-semibold text-emerald-700">
+                                        Pickup Verified Successfully!
+                                    </p>
+                                    <p className="text-xs text-emerald-600 mt-1">
+                                        Your ride has started.
+                                    </p>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+
                     </div>
                 </motion.div>
             </div>

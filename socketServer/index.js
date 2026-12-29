@@ -62,7 +62,6 @@ io.on("connection", (socket) => {
         }
     });
 
-    
     socket.on("update-location", async (payload) => {
         try {
             const userId = socket.data.userId;
@@ -86,14 +85,14 @@ io.on("connection", (socket) => {
             console.error("Location error:", error);
         }
     });
-     
-    for (const event of ["new-booking", "accept-booking", "reject-booking", "cancel-booking"]) {
+
+    for (const event of ["new-booking", "accept-booking", "reject-booking", "cancel-booking", "confirm-booking"]) {
         socket.on(event, (payload) => {
             const { to, bookingId } = payload || {};
             if (!mongoose.Types.ObjectId.isValid(to)) return;
             if (!mongoose.Types.ObjectId.isValid(bookingId)) return;
 
-            socket.to(`user:${to}`).emit(event, { bookingId });
+            socket.to(`user:${to}`, `user:${socket.data.userId}`).emit(event, { bookingId });
         });
     }
 

@@ -26,6 +26,6 @@ export const sendMail = async ({ to, subject, text, html }: SendMailOptions) => 
             html,
         })
     } catch (error) {
-
+      console.error("Error sending email:", error);
     }
 }
