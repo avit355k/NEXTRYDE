@@ -31,7 +31,7 @@ interface IBookingData {
     dropLat: number;
     dropLon: number;
     mobile: string;
-}
+};
 
 type Status = "idle" | "requested" | "awaiting_payment" | "confirmed" | "started" | "payment" | "completed" | "cancelled" | "rejected" | "expired";
 

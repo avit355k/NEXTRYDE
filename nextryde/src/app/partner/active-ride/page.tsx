@@ -9,10 +9,14 @@ import { OTPInput, SlotProps } from "input-otp";
 import { useEffect, useState } from "react";
 
 import { BookingStatus, IBooking, PaymentStatus } from "@/models/booking.model";
-import { CircleDashed, MapPin, Zap } from "lucide-react";
+import { CircleDashed, MapPin, Navigation, Zap } from "lucide-react";
 import PanelContent from "@/components/PanelContent";
 import { getSocket } from "@/lib/socket";
 import { Button } from "@/components/ui/button";
+import CompletedUi from "@/components/CompletedUi";
+
+import { useSelector } from "react-redux";
+import { RootState } from "@/redux/store";
 
 const LiveRideMap = dynamic(
     () => import("@/components/LiveRideMap"),
@@ -86,6 +90,15 @@ export default function Page() {
     const [dropOtpVerified, setDropOtpVerified] = useState(false);
     const [dropOtpError, setDropOtpError] = useState("");
 
+    const userData = useSelector(
+        (state: RootState) => state.user.userData
+    );
+
+    const currentRole =
+        String(userData?._id) === String(booking?.driver?._id)
+            ? "driver"
+            : "user";
+
     // Fetch Active Booking
     useEffect(() => {
         const fetchActiveBooking = async () => {
@@ -143,7 +156,7 @@ export default function Page() {
             navigator.geolocation.clearWatch(watchId);
             socket.off("driver-location-update");
         };
-    }, [booking?._id]);
+    }, [booking?._id, status]);
 
     if (loading) {
         return (
@@ -219,6 +232,7 @@ export default function Page() {
             setPickupOtpVerified(true);
             setPickupOtpMode(false);
             setPickupOtp("");
+            setPickupOtpError("");
 
         } catch (error: any) {
             setPickupOtpError(
@@ -232,16 +246,81 @@ export default function Page() {
 
     //send drop otp to user
     const sendDropOtp = async () => {
+        if (!booking?._id) return;
+
         setLoadingDropOtp(true);
+        setDropOtpError("");
+
         try {
-            const { data } = await axios.post(`/api/partner/bookings/otp/drop/send`, { bookingId: booking?._id });
-            console.log('Drop OTP sent:', data);
+            await axios.post(
+                "/api/partner/bookings/otp/drop/send",
+                { bookingId: booking._id }
+            );
+
+            setDropOtp("");
             setDropOtpMode(true);
-        } catch (error) {
-            console.error('Error sending pickup OTP:', error);
+        } catch (error: any) {
+            setDropOtpError(
+                error.response?.data?.message ||
+                "Failed to send drop OTP. Please try again."
+            );
         } finally {
             setLoadingDropOtp(false);
         }
+    }
+
+    // Verify drop otp
+    const handleVerifyDropOtp = async () => {
+        if (!booking?._id) return;
+
+        setDropOtpError("");
+
+        if (dropOtp.length !== 4) {
+            setDropOtpError("Please enter the 4-digit OTP");
+            return;
+        }
+
+        setLoadingDropOtp(true);
+
+        try {
+            await axios.post(
+                "/api/partner/bookings/otp/drop/verify",
+                {
+                    bookingId: booking._id,
+                    otp: dropOtp,
+                }
+            );
+
+            // Update booking and ride status
+            setBooking(prev =>
+                prev
+                    ? { ...prev, bookingStatus: "completed" }
+                    : prev
+            );
+
+            setStatus("completed");
+
+            // Close pickup OTP section
+            setDropOtpVerified(true);
+            setDropOtpMode(false);
+            setDropOtp("");
+            setDropOtpError("");
+
+        } catch (error: any) {
+            setDropOtpError(
+                error.response?.data?.message ||
+                "Invalid OTP. Please try again."
+            );
+        } finally {
+            setLoadingDropOtp(false);
+        }
+    };
+
+    // complete ride ui
+    if (status === "completed" && booking) {
+        return (
+            <CompletedUi booking={booking} role={currentRole} />
+        )
     }
 
     const cfg = STATUS_LABEL[booking?.bookingStatus || "confirmed"];
@@ -331,6 +410,212 @@ export default function Page() {
                         <PanelContent {...panelProps} />
                     </div>
 
+                    <div className="shrink-0 border-t border-zinc-100 bg-white px-5 py-4">
+                        <AnimatePresence mode="wait">
+                            {/* Step 1: Arrived at pickup */}
+
+                            {status === "confirmed" && !pickupOtpMode && !pickupOtpVerified && (
+                                <motion.button
+                                    key="arrived"
+                                    onClick={sendPickupOtp}
+                                    disabled={loadingPickupOtp}
+                                    initial={{ opacity: 0, y: 6 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    exit={{ opacity: 0, y: -6 }}
+                                    className="w-full bg-zinc-900 hover:bg-zinc-800 active:scale-97 
+                                    text-white py-4 rounded-2xl font-bold text-sm tracking-wide transition-all
+                                    flex items-center justify-center gap-2"
+                                >
+                                    {loadingPickupOtp ? (
+                                        <>
+                                            <CircleDashed size={16} className="animate-spin" />
+                                            Sending OTP...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <MapPin size={15} />
+                                            <p className="text-sm text-white">
+                                                I have arrived at pickup.
+                                            </p>
+                                        </>
+                                    )}
+
+                                </motion.button>
+                            )}
+                            {status === "confirmed" && !pickupOtpMode && pickupOtpError && (
+                                <p className="mt-2 text-center text-xs text-red-500">{pickupOtpError}</p>
+                            )}
+
+                            {/* Step 2: Verify pickup OTP */}
+                            {status === "confirmed" && pickupOtpMode && !pickupOtpVerified && (
+                                <motion.div
+                                    key="pickup-otp"
+                                    initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                                    exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                                    transition={{ duration: 0.3 }}
+                                    className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 overflow-hidden"
+                                >
+                                    <h2 className="text-lg font-semibold text-zinc-900 text-center"> Verify Pickup OTP</h2>
+
+                                    <p className="mt-2 text-sm text-zinc-500 text-center">
+                                        ask customer for the 4-digit OTP
+                                    </p>
+
+                                    <div className="mt-4 flex justify-center">
+                                        <OTPInput
+                                            maxLength={4}
+                                            value={pickupOtp}
+                                            onChange={(value) => {
+                                                setPickupOtp(value);
+                                                setPickupOtpError("");
+                                            }}
+                                            containerClassName="flex items-center justify-center gap-3 sm:gap-4 w-full"
+                                            render={({ slots }) => (
+                                                <>
+                                                    {slots.map((slot, idx) => (
+                                                        <OTPSlot
+                                                            key={idx}
+                                                            {...slot}
+                                                        />
+                                                    ))}
+                                                </>
+                                            )}
+                                        />
+                                    </div>
+
+                                    {pickupOtpError && (
+                                        <p className="mt-3 text-red-500 text-xs text-center">
+                                            {pickupOtpError}
+                                        </p>
+                                    )}
+                                    <Button
+                                        variant="default"
+                                        className="w-[80%] max-w-xs h-11 font-semibold rounded-full mt-3 mx-auto flex"
+                                        disabled={loadingPickupOtp || pickupOtp.length !== 4}
+                                        onClick={handleVerifyPickupOtp}
+                                    >
+                                        {loadingPickupOtp ? (
+                                            <CircleDashed size={18} className="animate-spin" />
+                                        ) : (
+                                            "Verify Pickup OTP"
+                                        )}
+                                    </Button>
+                                </motion.div>
+                            )}
+
+                            {/* Step 3: Arrived at drop location */}
+                            {status === "started" && !dropOtpMode && !dropOtpVerified && (
+                                <motion.button
+                                    key="arrived-drop"
+                                    onClick={sendDropOtp}
+                                    disabled={loadingDropOtp}
+                                    initial={{ opacity: 0, y: 6 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    exit={{ opacity: 0, y: -6 }}
+                                    className="w-full bg-zinc-900 hover:bg-zinc-800 active:scale-97 
+                                    text-white py-4 rounded-2xl font-bold text-sm tracking-wide transition-all
+                                    flex items-center justify-center gap-2"
+                                >
+                                    {loadingDropOtp ? (
+                                        <>
+                                            <CircleDashed size={16} className="animate-spin" />
+                                            Sending OTP...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Navigation size={15} />
+                                            <p className="text-sm text-white">
+                                                I have arrived at the drop location.
+                                            </p>
+                                        </>
+                                    )}
+
+                                </motion.button>
+                            )}
+
+                            {status === "started" && !dropOtpMode && dropOtpError && (
+                                <p className="mt-2 text-center text-xs text-red-500">{dropOtpError}</p>
+                            )}
+
+                            {/* step 4 : Verify Drop Otp */}
+                            {status === "started" && dropOtpMode && !dropOtpVerified && (
+                                <motion.div
+                                    key="drop-otp"
+                                    initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                                    exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                                    transition={{ duration: 0.3 }}
+                                    className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 overflow-hidden"
+                                >
+                                    <h2 className="text-lg font-semibold text-zinc-900 text-center"> Verify Drop OTP</h2>
+
+                                    <p className="mt-2 text-sm text-zinc-500 text-center">
+                                        ask customer for the 4-digit OTP
+                                    </p>
+
+                                    <div className="mt-4 flex justify-center">
+                                        <OTPInput
+                                            maxLength={4}
+                                            value={dropOtp}
+                                            onChange={(value) => {
+                                                setDropOtp(value);
+                                                setDropOtpError("");
+                                            }}
+                                            containerClassName="flex items-center justify-center gap-3 sm:gap-4 w-full"
+                                            render={({ slots }) => (
+                                                <>
+                                                    {slots.map((slot, idx) => (
+                                                        <OTPSlot
+                                                            key={idx}
+                                                            {...slot}
+                                                        />
+                                                    ))}
+                                                </>
+                                            )}
+                                        />
+                                    </div>
+
+                                    {dropOtpError && (
+                                        <p className="mt-3 text-red-500 text-xs text-center">
+                                            {dropOtpError}
+                                        </p>
+                                    )}
+                                    <Button
+                                        variant="default"
+                                        className="w-[80%] max-w-xs h-11 font-semibold rounded-full mt-3 mx-auto flex"
+                                        disabled={loadingDropOtp || dropOtp.length !== 4}
+                                        onClick={handleVerifyDropOtp}
+                                    >
+                                        {loadingDropOtp ? (
+                                            <CircleDashed size={18} className="animate-spin" />
+                                        ) : (
+                                            "Verify Drop OTP"
+                                        )}
+                                    </Button>
+                                </motion.div>
+                            )}
+
+                            {/* Step 5: Drop verified */}
+                            {/* {status === "completed" && (
+                                <motion.div
+                                    key="ride-complete"
+                                    initial={{ opacity: 0, y: 8 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    className="bg-zinc-200 border border-zinc-200 rounded-2xl p-4 text-center"
+                                >
+                                    <p className="font-bold text-black tracking-wider">
+                                        Drop Verified Successfully!
+                                    </p>
+                                    <p className="text-xs text-emerald-600 mt-1 tracking-wide">
+                                        Your ride has completed.
+                                    </p>
+                                </motion.div>
+                            )} */}
+                        </AnimatePresence>
+
+                    </div>
+
 
                 </div>
             </motion.div>
@@ -399,11 +684,11 @@ export default function Page() {
                     <div className="shrink-0 border-t border-zinc-100 bg-white px-5 py-4">
                         <AnimatePresence mode="wait">
                             {/* Step 1: Arrived at pickup */}
-
                             {status === "confirmed" && !pickupOtpMode && !pickupOtpVerified && (
                                 <motion.button
                                     key="arrived"
-                                    onClick={() => { sendPickupOtp() }}
+                                    onClick={sendPickupOtp}
+                                    disabled={loadingPickupOtp}
                                     initial={{ opacity: 0, y: 6 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     exit={{ opacity: 0, y: -6 }}
@@ -411,12 +696,25 @@ export default function Page() {
                                     text-white py-4 rounded-2xl font-bold text-sm tracking-wide transition-all
                                     flex items-center justify-center gap-2"
                                 >
-                                    <MapPin size={15} />
-                                    <p className="text-sm text-white">
-                                        I have arrive at pickup.
-                                    </p>
+                                    {loadingPickupOtp ? (
+                                        <>
+                                            <CircleDashed size={16} className="animate-spin" />
+                                            Sending OTP...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <MapPin size={15} />
+                                            <p className="text-sm text-white">
+                                                I have arrived at pickup.
+                                            </p>
+                                        </>
+                                    )}
 
                                 </motion.button>
+                            )}
+
+                            {status === "confirmed" && !pickupOtpMode && pickupOtpError && (
+                                <p className="mt-2 text-center text-xs text-red-500">{pickupOtpError}</p>
                             )}
 
                             {/* Step 2: Verify pickup OTP */}
@@ -439,7 +737,10 @@ export default function Page() {
                                         <OTPInput
                                             maxLength={4}
                                             value={pickupOtp}
-                                            onChange={setPickupOtp}
+                                            onChange={(value) => {
+                                                setPickupOtp(value);
+                                                setPickupOtpError("");
+                                            }}
                                             containerClassName="flex items-center justify-center gap-3 sm:gap-4 w-full"
                                             render={({ slots }) => (
                                                 <>
@@ -474,22 +775,114 @@ export default function Page() {
                                 </motion.div>
                             )}
 
-                            {/* Step 3: Pickup verified */}
-                            {status === "started" && (
-                                <motion.div
-                                    key="ride-started"
-                                    initial={{ opacity: 0, y: 8 }}
+
+                            {/* Step 3: Arrived at drop location */}
+                            {status === "started" && !dropOtpMode && !dropOtpVerified && (
+                                <motion.button
+                                    key="arrived-drop"
+                                    onClick={sendDropOtp}
+                                    disabled={loadingDropOtp}
+                                    initial={{ opacity: 0, y: 6 }}
                                     animate={{ opacity: 1, y: 0 }}
-                                    className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-center"
+                                    exit={{ opacity: 0, y: -6 }}
+                                    className="w-full bg-zinc-900 hover:bg-zinc-800 active:scale-97 
+                                    text-white py-4 rounded-2xl font-bold text-sm tracking-wide transition-all
+                                    flex items-center justify-center gap-2"
                                 >
-                                    <p className="font-semibold text-emerald-700">
-                                        Pickup Verified Successfully!
+                                    {loadingDropOtp ? (
+                                        <>
+                                            <CircleDashed size={16} className="animate-spin" />
+                                            Sending OTP...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Navigation size={15} />
+                                            <p className="text-sm text-white">
+                                                I have arrived at the drop location.
+                                            </p>
+                                        </>
+                                    )}
+                                </motion.button>
+                            )}
+
+                            {status === "started" && !dropOtpMode && dropOtpError && (
+                                <p className="mt-2 text-center text-xs text-red-500">{dropOtpError}</p>
+                            )}
+
+                            {/* step 4 : Verify Drop Otp */}
+                            {status === "started" && dropOtpMode && !dropOtpVerified && (
+                                <motion.div
+                                    key="drop-otp"
+                                    initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                                    exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                                    transition={{ duration: 0.3 }}
+                                    className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 overflow-hidden"
+                                >
+                                    <h2 className="text-lg font-semibold text-zinc-900 text-center"> Verify Drop OTP</h2>
+
+                                    <p className="mt-2 text-sm text-zinc-500 text-center">
+                                        ask customer for the 4-digit OTP
                                     </p>
-                                    <p className="text-xs text-emerald-600 mt-1">
-                                        Your ride has started.
-                                    </p>
+
+                                    <div className="mt-4 flex justify-center">
+                                        <OTPInput
+                                            maxLength={4}
+                                            value={dropOtp}
+                                            onChange={(value) => {
+                                                setDropOtp(value);
+                                                setDropOtpError("");
+                                            }}
+                                            containerClassName="flex items-center justify-center gap-3 sm:gap-4 w-full"
+                                            render={({ slots }) => (
+                                                <>
+                                                    {slots.map((slot, idx) => (
+                                                        <OTPSlot
+                                                            key={idx}
+                                                            {...slot}
+                                                        />
+                                                    ))}
+                                                </>
+                                            )}
+                                        />
+                                    </div>
+
+                                    {dropOtpError && (
+                                        <p className="mt-3 text-red-500 text-xs text-center">
+                                            {dropOtpError}
+                                        </p>
+                                    )}
+                                    <Button
+                                        variant="default"
+                                        className="w-[80%] max-w-xs h-11 font-semibold rounded-full mt-3 mx-auto flex"
+                                        disabled={loadingDropOtp || dropOtp.length !== 4}
+                                        onClick={handleVerifyDropOtp}
+                                    >
+                                        {loadingDropOtp ? (
+                                            <CircleDashed size={18} className="animate-spin" />
+                                        ) : (
+                                            "Verify Drop OTP"
+                                        )}
+                                    </Button>
                                 </motion.div>
                             )}
+
+                            {/* Step 5: Drop verified */}
+                            {/* {status === "completed" && (
+                                <motion.div
+                                    key="ride-complete"
+                                    initial={{ opacity: 0, y: 8 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    className="bg-zinc-200 border border-zinc-200 rounded-2xl p-4 text-center"
+                                >
+                                    <p className="font-bold text-black tracking-wider">
+                                        Drop Verified Successfully!
+                                    </p>
+                                    <p className="text-xs text-emerald-600 mt-1 tracking-wide">
+                                        Your ride has completed.
+                                    </p>
+                                </motion.div>
+                            )} */}
                         </AnimatePresence>
 
                     </div>

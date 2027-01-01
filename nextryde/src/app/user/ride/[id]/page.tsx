@@ -13,6 +13,7 @@ import { Zap } from "lucide-react";
 import PanelContent from "@/components/PanelContent";
 import { useParams } from "next/navigation";
 import { getSocket } from "@/lib/socket";
+import CompletedUi from "@/components/CompletedUi";
 
 const LiveRideMap = dynamic(
     () => import("@/components/LiveRideMap"),
@@ -57,6 +58,7 @@ const PAYMENT_BADGE: Record<PaymentStatus, { label: string; cls: string }> = {
     cash: { label: "Cash", cls: "bg-blue-100 text-blue-700" },
     failed: { label: "Failed", cls: "bg-red-100 text-red-700" },
 }
+
 export default function Page() {
     const [booking, setBooking] = useState<IBooking | null>(null);
     const [loading, setLoading] = useState(false);
@@ -76,13 +78,14 @@ export default function Page() {
 
     const { id } = useParams();
 
+    // Fetch Active Booking
     useEffect(() => {
         const fetchActiveBooking = async () => {
             setLoading(true);
             try {
                 const { data } = await axios.post('/api/user/active-ride', { bookingId: id });
 
-                console.log('Active Booking:', data.activeBooking);
+                // console.log('Active Booking:', data.activeBooking);
                 setBooking(data.activeBooking);
                 setStatus(data.activeBooking.bookingStatus);
 
@@ -140,6 +143,15 @@ export default function Page() {
                 </div>
             </div >
         )
+    }
+
+    if (booking?.bookingStatus === "completed") {
+        return (
+            <CompletedUi
+                booking={booking}
+                role="user"
+            />
+        );
     }
 
     const cfg = STATUS_LABEL[booking?.bookingStatus || "confirmed"];

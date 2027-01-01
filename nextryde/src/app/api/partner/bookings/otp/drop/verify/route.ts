@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
         }
 
         // Verify OTP
-        if (booking.pickupOtp !== String(otp)) {
+        if (booking.dropOtp !== String(otp)) {
             return NextResponse.json(
                 { message: "Invalid OTP" },
                 { status: 400 }
@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
         }
 
         // Clear OTP after successful verification
-        booking.pickupOtp = undefined;
+        booking.dropOtp = undefined;
         booking.dropOtpExpires = undefined;
 
         // Start ride
